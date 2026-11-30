@@ -1,15 +1,40 @@
-FUNCTION gauss1, x, p, skew=skew, peak=peak, _EXTRA=extra
-  sz = size(x)
-  if sz(sz(0)+1) EQ 5 then smax = 26D else smax = 13.
-  if n_elements(p) GE 3 then norm = p(2) else norm = x(0)*0 + 1
-  u = ((x-p(0))/(abs(p(1)) > 1e-20))^2
-  mask = u LT (smax^2)
-  if NOT keyword_set(peak) then norm = norm / (sqrt(2.D * !dpi)*p(1))
-  f = norm * mask * exp(-0.5*temporary(u) * mask)
-  mask = 0
-  if n_elements(skew) GT 0 then $
-    f = (1.D + skew * (x-p(0))/p(1))*f
-  return, f
+FUNCTION aperture_weight, x, y, a, fwhm
+  ; Inputs
+  ;   x, y   projected sky offsets of the particles from the FIBER CENTER [arcsec]
+  ;   a      fiber radius [arcsec]
+  ;   fwhm   seeing FWHM [arcsec]
+  ; Returns
+  ;   W      same shape as x, 0 <= W <= 1
+
+  rho = sqrt(double(x)^2 + double(y)^2)
+
+  ; Perfect seeing: hard-edged aperture
+  if fwhm le 0d0 then return, double(rho le a)
+
+  sig = fwhm / (2d0 * sqrt(2d0 * alog(2d0)))
+
+  ; Lookup table W(rho): circular Gaussian (sigma) centered a distance rho from
+  ; the fiber center, integrated over the fiber disc.
+  nrho = 300
+  nth  = 200
+  rmax = a + 6d0 * sig                      ; beyond this W < ~1e-8
+  rtab = rmax * dindgen(nrho) / (nrho - 1)
+
+  th = -!dpi / 2d0 + !dpi * (dindgen(nth) + 0.5d0) / nth
+  yy = a * sin(th)
+  h  = a * cos(th)
+  wt = h * (!dpi / nth) * exp(-yy^2 / (2d0 * sig^2)) / (sig * sqrt(2d0 * !dpi))
+
+  s2 = sqrt(2d0) * sig
+  r2 = rtab # replicate(1d0, nth)           ; [nrho, nth]
+  h2 = replicate(1d0, nrho) # h             ; [nrho, nth]
+  wtab = total(0.5d0 * (erf((r2 + h2) / s2) - erf((r2 - h2) / s2)) $
+               * (replicate(1d0, nrho) # wt), 2)
+
+  w = interpol(wtab, rtab, rho)
+  far = where(rho gt rmax, nfar)
+  if nfar gt 0 then w[far] = 0d0
+  return, w
 END
 
 pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_number, part, reimpact_loc = reimpact_loc, Label_North = Label_North, Label_phase = Label_phase, $
@@ -23,10 +48,12 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
   ;    -Changed to use SPICE dynamic frame (FK) for loc_prime
   ;    -Added velocity transformation and LOS line profile generation
   ;                                 P. Lierle, Jul 2025
+  ;    -Changed to properly treat PSF as fiber aperture convolved with seeing
+  ;                                 P. Lierle, Nov 2026
   
   COMMON Model_shared, Body, Ephemeris_time, Obs_Body_Ltime, Parent_ID, Seed, Directory, Particle_data, Line_data, Debug
   COMMON Output_shared, Plot_range, Output_Size_In_Pixels, Output_Title, Center_in_frame, viewpoint, FOV, N_ticks, Ecliptic_Tickstep, Sun_Body_Tickstep, Observatory, Above_Ecliptic, $
-    Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Inst_LSF_wav, Line
+    Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Seeing_FWHM, Inst_LSF_wav, Line
   
   ;stretch = stretch                  ; Display image in log scaling
   ;loadct, 3, /SILENT                  ; load color table, use color table 3 for a sodium look, or loadgood.pro for the BU stepped rainbow color table
@@ -302,6 +329,9 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
       aspect = (max(delta_RA) - min(delta_RA)) / (max(delta_Dec) - min(delta_Dec))
       window, 0, xs = 500*aspect, ys = 500, xpos = -2168, ypos = -1400
       plot, delta_RA, delta_Dec, psym = 3, xtit='delta_RA', ytit='delta_Dec'
+      
+      
+    ;------------------------------------------------------------- MAKE WEIGHTED VELOCITY HISTOGRAM FOR SIMULATED LINE PROFILES ------------------------------------------------------------
   
       ; Build up a radial velocity histogram for particles within the instrument aperture
       ; Velocity axis from -100 to +100 km/s with binsize of 0.1
@@ -310,6 +340,13 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
       nbins   = round(200 / binsize)
       centers = v_min + binsize/2. + binsize*indgen(nbins)
       Radial_v_Hist  = dblarr(nbins)
+
+      ; Each particle is weighted by W: the fiber disk convolved with the Gaussian seeing PSF 
+      ; This is identical to convolving the particle with with the PSF and then summing inside the fiber.
+      ; If seeing_FWHM is an array, element 0 becomes Radial_v_Hist others are saved in Radial_v_Hist_cfg[*,k]
+      nconfig        = n_elements(Seeing_FWHM)
+      Radial_v_Hist_cfg = dblarr(nbins, nconfig)
+
       if viewpoint eq 'Moon Spot' or viewpoint eq 'Earth' then begin
         Inst_RA   = Inst_Pointing[0]
         Inst_Dec  = Inst_Pointing[1]
@@ -318,15 +355,35 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
         ; A cos(Dec) term is multiplied to the delta_RA below for the case of viewing from the Earth. This accounts for the difference in angle that
         ; one degree of RA subtends at the celestial equator vs at high dec. This is not necessary for non-Earth viewpoints, because they use the
         ; loc-prime frame where "RA and Dec" are not truly on a sphere but are just stand in names for angular separation on two perpendicular axes
-          for i=0, N_particles-1 do begin
-            if norm([Inst_delta_RA[i]*cos(Loc_dec_WRT_obs[i]),Inst_delta_Dec[i]]) le Inst_diameter/2. then begin
-              bin                 = floor((loc_prime[7,i] - v_min)/binsize)
-              Radial_v_Hist[bin] += loc[4,i] * occulted[i] * atoms_per_packet * g[i] * 1.e-6
-              ;(fractional packet content) * (particle is visible?) * (atoms per packet) * (photons/(atom*s)) * (10^-6 for Rayleighs)
-            endif
+        sky_x = Inst_delta_RA*cos(Loc_dec_WRT_obs)   ; arcsec, projected offset from pointing along RA
+        sky_y = Inst_delta_Dec                       ; arcsec, projected offset from pointing along Dec
+
+        ; Only particles within reach of the widest aperture can contribute, so pre-select them once
+        sig_max = max(Seeing_FWHM) / (2d0*sqrt(2d0*alog(2d0)))
+        box     = Inst_Diameter/2d + 6d0*sig_max
+        cand    = where(abs(sky_x) le box and abs(sky_y) le box, ncand)
+
+        if ncand gt 0 then begin
+          sx = sky_x[cand]
+          sy = sky_y[cand]
+          for kcfg=0, nconfig-1 do begin
+            ; Aperture weight for every candidate particle
+            w = aperture_weight(sx, sy, Inst_Diameter/2d, Seeing_FWHM[kcfg])
+            idx = where(w gt 0d, nidx)
+            for jp=0L, nidx-1 do begin
+              i   = cand[idx[jp]]
+              bin = floor((loc_prime[7,i] - v_min)/binsize)
+              if bin lt 0 or bin ge nbins then continue
+              Radial_v_Hist_cfg[bin,kcfg] += w[idx[jp]] * loc[4,i] * occulted[i] * atoms_per_packet * g[i] * 1.e-6
+              ;(aperture weight) * (fractional packet content) * (particle is visible?) * (atoms per packet) * (photons/(atom*s)) * (10^-6 for Rayleighs)
+            endfor
           endfor
+        endif
+        Radial_v_Hist = Radial_v_Hist_cfg[*,0]       ; baseline configuration, same variable as before
       endif
      
+    ;--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+    
     ; Find the x & y pixel coordinates of the Body's disk (filled)
       points   = FINDGEN(1000) * 2. * !PI / 999.
       x_circle = x_center + ang_platescale * COS(points) * body_ang_radius
@@ -372,9 +429,11 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
               Model_Image_R[x,y] = Model_Image_R[x,y] + (loc[4,i] * occulted[i] * atoms_per_packet * g[i] * 1.e-6 * ( ang_platescale*body_ang_radius/(1.e5*body_radius) )^2.)              
               ;(fractional packet content) * (particle is visible?) * (atoms per packet) * (photons/(atom*s)) * (10^-6 for Rayleighs) * ((pixels/cm)^2)   
               
-              bin = floor((loc_prime[7,i] - v_min)/binsize)
-              Model_Image_RV[x,y,bin] += loc[4,i] * occulted[i] * atoms_per_packet * g[i] * 1.e-6
-              ;(fractional packet content) * (particle is visible?) * (atoms per packet) * (photons/(atom*s)) * (10^-6 for Rayleighs)
+              if Measure_Linewidths then begin      ; uncomment to get temperature map (along with stuff in generate_line_profiles)
+;                bin = floor((loc_prime[7,i] - v_min)/binsize)
+;                Model_Image_RV[x,y,bin] += loc[4,i] * occulted[i] * atoms_per_packet * g[i] * 1.e-6
+                ;(fractional packet content) * (particle is visible?) * (atoms per packet) * (photons/(atom*s)) * (10^-6 for Rayleighs)
+              endif
           endif
       endfor 
       
@@ -469,7 +528,7 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
         if Keyword_set(Above_ecliptic) then save, Above_Ecliptic_Image_CD, filename = strcompress(directory+'Above_Ecliptic_Image_CD'+string(loop_number)+'.sav')
         if Keyword_set(Sun_Body) then save, Sun_Body_Image_R , filename = strcompress(directory+'Sun_Body_Image_R'+string(loop_number)+'.sav')
         if Keyword_set(Sun_Body) then save, Sun_Body_Image_CD, filename = strcompress(directory+'Sun_Body_Image_CD'+string(loop_number)+'.sav')
-        save, centers, Radial_v_Hist, filename = strcompress(directory+'Model_Radial_v_Hist'+string(loop_number)+'.sav')
+        save, centers, Radial_v_Hist, Radial_v_Hist_cfg, filename = strcompress(directory+'Model_Radial_v_Hist'+string(loop_number)+'.sav')
   endif
   
   if part eq 2 then begin ;Once the model reaches its last loop, plot the averaged output.
@@ -711,20 +770,31 @@ pro output_display, loc, g, atoms_per_packet, Image_type, Model_Image_RV, loop_n
       if (viewpoint eq 'Earth' or viewpoint eq 'Moon Spot') and Measure_Linewidths then begin
         generate_line_profiles, Model_Image_RV, Model_Image_T=Model_Image_T
         
-      ; Write temperature image
-        cgPS_open, filename = strcompress(directory + Output_title + '_Temperature.eps'), /ENCAPSULATED, /NOMATCH
-          !P.font=1
-          !p.charsize=1.5
-          device, SET_FONT = 'Helvetica Bold', /TT_FONT
-          minValue = 0
-          maxValue = Ceil(Median(Model_Image_T)*1.5) ; Ceil(Max(Model_Image_T, /NaN))
-  
-          loadct, 34, /silent
-          cgImage, Model_Image_T, Position = [0.075, 0.125, 0.9, 0.90], minvalue=minvalue, maxvalue=maxvalue, AXKEYWORDS=RA_axis_format, /Axes, $
-            /KEEP_ASPECT, Title = Title, charsize =1.2, /Window, /save
-          cgColorbar, /Vertical, Position = [!x.window[1]+.07, !y.window[0], !x.window[1]+.1, !y.window[1]], Range=[MinValue, MaxValue], $
-            Title = strcompress('' + Particle_data.name + ' Temperature (K)'), TLocation='Left', /right, ticklen = 0, charsize=1.5
-        cgPS_Close
+;      ; Write temperature image
+;        cgPS_open, filename = strcompress(directory + Output_title + '_Temperature.eps'), /ENCAPSULATED, /NOMATCH
+;          !P.font=1
+;          !p.charsize=1.5
+;          device, SET_FONT = 'Helvetica Bold', /TT_FONT
+;          minValue = 0
+;          maxValue = 3000 ; Ceil(Median(Model_Image_T)*1.5) ; Ceil(Max(Model_Image_T, /NaN))
+;  
+;          ;loadct, 49, /silent
+;          loadct, 53, /silent
+;
+;          ; Change zero value of colortable and make bluer
+;          TVLCT, r, g, b, /GET
+;          b   *= 0
+;          b   +=235
+;          r[0] = 0
+;          g[0] = 0
+;          b[0] = 0
+;          TVLCT, r, g, b
+;          
+;          cgImage, Model_Image_T, Position = [0.075, 0.125, 0.9, 0.90], minvalue=minvalue, maxvalue=maxvalue, AXKEYWORDS=RA_axis_format, /Axes, $
+;            /KEEP_ASPECT, Title = Title, charsize =1.2, /Window, /save
+;          cgColorbar, /Vertical, Position = [!x.window[1]+.07, !y.window[0], !x.window[1]+.1, !y.window[1]], Range=[MinValue, MaxValue], $
+;            Title = strcompress('' + Particle_data.name + ' Temperature (K)'), TLocation='Left', /right, ticklen = 0, charsize=1.5
+;        cgPS_Close
       endif
       
   ; Draw the outline of the spectrometer aperture
