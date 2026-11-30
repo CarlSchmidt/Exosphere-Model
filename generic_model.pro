@@ -54,25 +54,19 @@ pro generic_model, Time_range_this_run = Time_range_this_run, test_particle_this
 
 COMMON Model_shared, Body, Ephemeris_time, Obs_Body_Ltime, Parent_ID, Seed, Directory, Particle_data, Line_data, Debug
 COMMON Output_shared, Plot_range, Output_Size_In_Pixels, Output_Title, Center_in_frame, viewpoint, FOV, N_ticks, Ecliptic_Tickstep, Sun_Body_Tickstep, Observatory, Above_Ecliptic, $
-  Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Inst_LSF_wav, Line
+  Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Seeing_FWHM, Inst_LSF_wav, Line
 
 ;===========================================INPUTS=======================================================================
-Directory          = 'C:\IDL\Generic Model V4\read_write\' ; Directory where all other files are read from and written to
+Directory          = 'C:\IDL\Generic Model V5\read_write\' ; Directory where all other files are read from and written to
 kernel_directory   = 'C:\SPICE\'                           ; Directory where the spice kernel files live
 
 Body               = '1003667'                             ; e.g., 'Mercury', 'Moon', use NAIF body ID number for comets e.g. '1000012' = 'CHURYUMOV-GERASIMENKO'
-;Body               = 'Mercury'                              ; e.g., 'Mercury', 'Moon', use NAIF body ID number for comets e.g. '1000012' = 'CHURYUMOV-GERASIMENKO'
-;Body               = 'Io' 
-                                                           
-;UTC                = '2013 November 29 14:25'             ; Juno-Europa Flyby (Io in Transit, Europa wester elongation'
-;UTC                = '2020-Nov-13 23:20'                  ; Mercury Peak Na radiation pressure
-;UTC                = '2007-Jun-06 12:40'                  ; Mercury Aphelion
-;UTC                = '2018-12-13T16:22:49'                ; Potassium conventional data from Haleakala
-;UTC                = 'Apr 08, 2005 22:10:00'              ; Solar eclipse from McDonald
-;UTC                = '2022-Sep-29 09:35:00'               ; Rough time of the Juno Europa Flyby
-;UTC                = '2020-Jul-15 11:43:56'               ; NEOWISE Jul 15 EXPRES
-UTC                = '2020-Jul-15 03:42'                   ; NEOWISE Jul 15 IoIO
+;Body               = 'Mercury'                             ; e.g., 'Mercury', 'Moon', use NAIF body ID number for comets e.g. '1000012' = 'CHURYUMOV-GERASIMENKO'
+
 if keyword_set(UTC_this_run) then UTC=UTC_this_run else $  ; Use the input specified by the caller, or...
+UTC                = '2020-Jul-15 03:42'                   ; NEOWISE Jul 15 IoIO
+;UTC                = '2020-Jul-15 11:43:56'                ; NEOWISE Jul 15 EXPRES
+;UTC                = '2026-Feb-19 16:38'                   ; Mercury Perihelion
 
 if keyword_set(test_particle_this_run) then test_particle = test_particle_this_run else $   
 test_particle      = 'Na'                                  ; Species to model
@@ -85,7 +79,7 @@ Line               = 'Na-D'                                ; Emission line to mo
                                                            ;          'Mg-2853'  
                                                            ;          'K-D'                                             
 if keyword_set(Speed_distribution_this_run) then Speed_distribution = Speed_distribution_this_run else $            
-Speed_distribution = 'MBF_1200K'                           ; Set the speed distribution the particles will be released with
+Speed_distribution = 'MBF_1500K'                           ; Set the speed distribution the particles will be released with
                                                            ; Options: 'Maxwellian_3000K'  where temperature is variable
                                                            ;          'MBF_3000K'         where temperature is variable 
                                                            ;                              Maxwell-Bolzmann Flux Dist. (V^3)
@@ -100,29 +94,29 @@ Surface_distribution = 'Global'                            ; Set the surface dis
                                                            ; Options: 'Global'            Everywhere uniform
                                                            ;          'Dayside'           Uniform 2pi steradians, centered in sub-solar longitude [-90,90 lat]
                                                            ;          'Point_[lon,lat]'   Specified W. Lon & Lat [degrees]  
-                                                           ;          'Dust'              Seeds from previous run saved loc arrays
+                                                           ;          'Dust'              Seeded from an earlier run's saved loc arrays
                                                            ;          'From_Map:'         TBD
 viewpoint =          'Earth'                               ; How view the output:
                                                            ; Options: 'Insert Body Name' (SPICE recognized name, e.g. 'Earth' = Geocentric, or 'STEREO A')
-                                                           ;          'Moon Spot'        (from Observatory looking anti-sunward) 
+                                                           ;          'Moon Spot'        (from Observatory looking anti-sunward)
 Observatory =        'lowell'                              ; Set observer's location as a named observatory
-                                                           ; Options: Any location within ASTROLIB's Observatory.pro, e.g.,     
-                                                           ;          'CASLEO'            El Leoncito, Argentina 
+                                                           ; Options: Any location within ASTROLIB's Observatory.pro, e.g.,
+                                                           ;          'CASLEO'            El Leoncito, Argentina
                                                            ;          'McDonald'          McDonald Observatory, TX, USA
                                                            ;          'keck'              Mauna Kea, HI, USA
-Inst_Pointing = [116.060582273d, 46.786439197d] / !radeg     ; [RA, DEC] of spectrometer pointing
-;Inst_Pointing = [117.574025701, 47.056177505] / !radeg    ; EXPRES Jul 15
-Inst_Diameter = 2                                          ; Diameter of spectrometer aperture [arseconds]
-Inst_LSF_wav  = 0.02                                       ; Gaussian sigma of instrumental line spread function at wavelength of interest [angstroms]
+Inst_Pointing = [116.060582273d, 46.786439197d] / !radeg   ; [RA, DEC] of spectrometer pointing
+Inst_Diameter          = 0.9                               ; Diameter of spectrometer aperture (fiber) [arseconds]
+Seeing_FWHM            = 3                                 ; Seeing FWHM at time of observation, can be an array (see output_display.pro for usage) [arcseconds]
+Inst_LSF_wav           = 0.018                             ; Gaussian sigma of instrumental line spread function at wavelength of interest [angstroms]
 Image_type             = 'Rayleighs_1.e3'                  ; Scaling for the postscript output. 'Rayleighs_1.eX' where, e.g., an X of 3 corresponds to kilorayleighs 
 if keyword_set(Output_title_this_run) then Output_title=Output_title_this_run else $
-Output_title           = 'V5_Merge_Test'                   ; Title of the model's output FITS and Postscript files 
+Output_title           = 'PlaceholderTitle'                ; Title of the model's output FITS and Postscript files 
                                                            ; FITS extension 1 contains the metadata with the input parameters. 
 Number_of_particles    = long(2^15-1)                      ; Number of packets of atoms in the simulation, do not exceed 32766 = 2^15-1
 if keyword_set(Time_range_this_run) then Time_range=Time_range_this_run else $
-Time_range             = [0., 0.001]                         ; When to start and stop releasing particles from the planet [End, Begin] days ago e.g., [0.0, 0.5]                     
+Time_range             = [0.0, 0.6]                        ; When to start and stop releasing particles from the planet [End, Begin] days ago e.g., [0.0, 0.5]                     
                                                            ; A single element array represents a 1 sec 'pulse' of particles occuring [pulse_time] days ago
-timestep               = 50.                               ; Time step in seconds from the RK4 integrator, use < = 50 s at Mercury 
+timestep               = 50                                ; Time step in seconds from the RK4 integrator, use < = 50 s at Mercury 
 Step_Type              = 'Fixed'                           ; Flavor of Runge-Kutta step to use: 'Fixed' or 'Adaptive', timestep is the initial guess for the later. !!! NOTE BUG: ADAPTIVE TIMESTEPS W/ BOUNCING IS BROKEN!
 Output_Size_In_Pixels  = [256., 256., 256.]                ; Number of pixels on the [x,y,z] axis of the plot window (keep them all the same for sanity) 
 Center_in_frame        = [1./2., 1./2., 1./2.]             ; [x,y,z] position of Body center within the output field of view, [1./2., 1./2., 1./2.] = centered 
@@ -134,18 +128,18 @@ Debug                  = 1                                 ; Set to 1 to output 
 exobase_height         = 0.d                               ; Exobase altitude above the surface, units of KM
 outflow_v              = 0.d                               ; Outflow velocity in km/s (non-zero for hydrothermal escape / comets)
 if keyword_set(Loop_times_this_run) then Loop_times=Loop_times_this_run else $
-Loop_times             = 1.                               ; How many loops the model should run, runs are stacked and averaged so this sets statistical noise  
-FOV                    = 25.                               ; ARCSECONDS to a side. Field of View of output images (RA & Dec SKY COORDINATES)
+Loop_times             = 10.                               ; How many loops the model should run, runs are stacked and averaged so this sets statistical noise  
+FOV                    = 10                               ; ARCSECONDS to a side. Field of View of output images (RA & Dec SKY COORDINATES)
 N_ticks                = 10.                               ; Number of tick marks in the axis of the sky coordinate image
 ecliptic_tickstep      = 1.0                               ; Axis tick step size in Body radii for the 'Above ecliptic' viewings  
-sun_body_tickstep      = 50000                             ; Axis tick step size in Body radii for the 'Sun-Body' viewings  
+sun_body_tickstep      = 50000                             ; Axis tick step size in Body radii for the 'Sun-Body' viewings
 thermal_accom_coeff    = 0.1                               ; For Bounce keyword = 1 only. Thermal accomodation towards the local surface temperature,  (0.62 Hunten et al. 1988)
 Plot_range             = 300.                              ; For 'Above ecliptic' viewing only. Defines the plate scale, the spatial distance of each axis to be plotted in BODY RADII
 ;===========================================KEYWORDS=======================================================================
 Bounce                 = 0                                 ; Particles re-impacting the surface can bounce (=1) or stick (=0) 
 Label_Phase            = 0                                 ; Display the body's phase angle as pixels? MAJOR ISSUE: Needs rotation to plane of sky. 
-Measure_Linewidths     = 1                                 ; Turns on and off line profile generation and analysis
-Draw_Aperture          = 1                                 ; Draw the instrument aperture within which the emission line profile is measured
+Measure_Linewidths     = 0                                 ; Turns on and off line profile generation and analysis
+Draw_Aperture          = 0                                 ; Draw the instrument aperture within which the emission line profile is measured
 Sun_Body               = 0                                 ; Writes additional output image in body radii coordinates with the Sun-Body vector aligned along the x axis (longer run times)
 Above_Ecliptic         = 0                                 ; Writes additional output image viewed from above the ecliptic plane with "Plot_range" setting the field of view (longer run times)
 restore_aloft          = 0                                 ; restore a loc array to start the integration
@@ -297,7 +291,7 @@ restore_aloft          = 0                                 ; restore a loc array
   FOR loop_number = 0, loop_times - 1 do begin ;How many times the program should loop to reduce statistical noise
     loop_number = fix(loop_number)                                                ; Convert the loop number to an integer 
   
-    loc = fltarr(10, Number_of_particles) ;Create a massive array of all particles
+    loc = dblarr(10, Number_of_particles) ;Create a massive array of all particles
       ; loc(0,*) will be the x coords of all the particles in km [J2000, origin at whatever the body is orbiting]
       ; loc(1,*) will be the y coords of all the particles in km [J2000, origin at whatever the body is orbiting]
       ; loc(2,*) will be the z coords of all the particles in km [J2000, origin at whatever the body is orbiting]
@@ -323,12 +317,14 @@ restore_aloft          = 0                                 ; restore a loc array
     ; Make starting locations for particles
       loc[0:2,*] = loc[0:2,*]*(Body_radius[0] + exobase_height) ; Scale the "release state" vectors from body radii coordinates to the exobase (km)        
       if total(loc[4,*]) eq 0. then loc[4,*] = 1.0              ; Unless weighting is already assigned in RELEASE_STATE, the packet content is initially full 
+      distance = sqrt(total(loc[0:2,*]^2,1))                    ; Each particle's distance from the body center
+      surface_normal = loc[0:2,*] / rebin(transpose(distance), 3, Number_of_particles)
       
-      loc[5,*] = loc[5,*]*speed + loc[5,*]*outflow_v            ; Give them initial velocities in x; units are km/s, speed array is in km/s
-      loc[6,*] = loc[6,*]*speed + loc[6,*]*outflow_v            ; Give them initial velocities in y; units are km/s, speed array is in km/s
-      loc[7,*] = loc[7,*]*speed + loc[7,*]*outflow_v            ; Give them initial velocities in z; units are km/s, speed array is in km/s
-      loc[8,*] = 0.0D                                           ; Particles start out at 0 seconds in age, they haven't aged yet   
-    
+      loc[5,*] = loc[5,*]*speed + surface_normal[0,*]*outflow_v   ; Give them initial velocities in x; units are km/s, speed array is in km/s
+      loc[6,*] = loc[6,*]*speed + surface_normal[1,*]*outflow_v   ; Give them initial velocities in y; units are km/s, speed array is in km/s
+      loc[7,*] = loc[7,*]*speed + surface_normal[2,*]*outflow_v   ; Give them initial velocities in z; units are km/s, speed array is in km/s
+      loc[8,*] = 0.0D                                             ; Particles start out at 0 seconds in age, they haven't aged yet   
+      
     ; -----------------For MOONS, model's origin is the PLANET'S BARYCENTER------------------------
     ; -----------------For COMETS & PLANETS, model's origin is the SOLAR SYSTEM BARYCENTER---------------------
     ;  See generic_model V1 vs V2 codes for structural differences in Barycenter origin vs body-centered origin

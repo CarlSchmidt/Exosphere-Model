@@ -2,7 +2,7 @@ pro Release_State, loc, speed_distribution, surface_distribution, speed
 
 COMMON Model_shared, Body, Ephemeris_time, Obs_Body_Ltime, Parent_ID, Seed, Directory, Particle_data, Line_data, Debug
 COMMON Output_shared, Plot_range, Output_Size_In_Pixels, Output_Title, Center_in_frame, viewpoint, FOV, N_ticks, Ecliptic_Tickstep, Sun_Body_Tickstep, Observatory, Above_Ecliptic, $
-  Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Inst_LSF_wav, Line
+  Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Seeing_FWHM, Inst_LSF_wav, Line
 
   N_particles = N_elements(loc[0,*])
 
@@ -266,10 +266,10 @@ COMMON Output_shared, Plot_range, Output_Size_In_Pixels, Output_Title, Center_in
     END
     STRMATCH(surface_distribution, 'Dust', /FOLD_CASE): BEGIN               ; Use saved loc arrays from previous run modeling dust to simulate sodium from cometary dust
       
-      save_path = 'C:\IDL\Generic Model V4\read_write\Dust_Loc_Array_ '
+      save_path = 'C:\IDL\Generic Model V5\read_write\Dust_Loc_Array_ '
       loop_indices = [0, 9]  ; start and end loop to be considered. inclusive on both ends
       
-      save_path = 'C:\IDL\Generic Model V4\read_write\testdust_Loc_Array_ '
+      save_path = 'C:\IDL\Generic Model V5\read_write\testdust_Loc_Array_ '
       loop_indices = [0, 49]  ; start and end loop to be considered. inclusive on both ends
       particles_per_loop = long(2^15-1)  ; number_of_particles for the dust run
       N_dust_particles = (loop_indices[1] - loop_indices[0] + 1) * particles_per_loop

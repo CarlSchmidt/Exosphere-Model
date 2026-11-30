@@ -53,19 +53,11 @@ function RK_4_acceleration, Body_xyz, Sun_xyz, time, v
     radaccel_y = arad * sun_particle[1,*] / helio_dist
     radaccel_z = arad * sun_particle[2,*] / helio_dist
     
-  ; Define a collisional radius within which radiation acceleration does not act
-;    r_collisional = 10000.  ; collisional radius in km
-;    body_dist = r_body3^(1/3.)
-;    scale_radaccel = body_dist gt r_collisional                                   ; alternative for hard sphere
-;    scale_radaccel = (1 - exp(-(body_dist/r_collisional)^10.)) / (1 - exp(-1))    ; alternative with no sharp knee at r_collisional
-;    scale_radaccel = (exp((body_dist/r_collisional)^5.) - 1) / (exp(1.) - 1)      ; used in Lierle+2026
-;    scale_radaccel[where(scale_radaccel gt 1.)] = 1.
-    
   ; Consider adding a small component to radiation acceleration due to surface reflection here.
-    ax = gravity_x + radaccel_x ;* scale_radaccel
-    ay = gravity_y + radaccel_y ;* scale_radaccel
-    az = gravity_z + radaccel_z ;* scale_radaccel
-    
+    ax = gravity_x + radaccel_x
+    ay = gravity_y + radaccel_y
+    az = gravity_z + radaccel_z
+
 ;
 ;    if keyword_set(debug) then begin
 ;      print, 'Gravitational Acceleration in m/s^2 =', mean(sqrt((gravity_x)^2+(gravity_y)^2+(gravity_z)^2)*1.e3)  ; Gravitational acceleration in m/s^2)
@@ -81,7 +73,7 @@ function RK_4_step, loc, dt, ionizelife
   COMMON Gravity, GM_Body, GM_Sun, GM_Parent
   COMMON Model_shared, Body, Ephemeris_time, Obs_Body_Ltime, Parent_ID, Seed, Directory, Particle_data, Line_data, Debug
 
-  ; See Press et al. Numerical Recipees Eq. 17.1.3
+  ; See Press et al. Numerical Recipes Eq. 17.1.3
 
   ;loc:   10,(number of packet) array
   ;       0 = x
@@ -182,22 +174,23 @@ function RK_4_step, loc, dt, ionizelife
 
   ; Scale photo-ionization with 1 / distance^2 from the Sun and the fractional illumination
     check_illum = illumination(t, X_WRT_Body1[0,*], X_WRT_Body1[1,*], X_WRT_Body1[2,*]);check the fraction of the solar disc seen by the atoms (units of km)
-
+    
   ; The e-folding photo-ionization lifetime in at this distance WRT the Sun is [units of seconds]:
     photlife   = ((sqrt(X_WRT_Sun1[0,*]^2 + X_WRT_Sun1[1,*]^2 + X_WRT_Sun1[2,*]^2) / 149597871.)^2) * (ionizelife/check_illum)
-
+    
     loc[4,*]   = loc[4,*] * exp(-dt / photlife) ; Ionize all tracked atoms over the timestep
     loc[0:2,*] = loc[0:2,*] + ([dt,dt,dt]/6.)*(v1 + 2.*v2 + 2.*v3 + v4)
     loc[5:7,*] = loc[5:7,*] + ([dt,dt,dt]/6.)*(a1 + 2.*a2 + 2.*a3 + a4)
     loc[8,*]   = loc[8,*] + dt                  ; Advance by one timestep
     t          = loc[9,*] - loc[8,*]
+    
   return, loc
 end
 
 pro RK4_integrate_adaptive, loc, reimpact_loc, bounce, ionizelife, atoms_per_packet, timestep, step_type, thermal_accom_coeff = thermal_accom_coeff
   COMMON Model_shared, Body, Ephemeris_time, Obs_Body_Ltime, Parent_ID, Seed, Directory, Particle_data, Line_data, Debug
   COMMON Output_shared, Plot_range, Output_Size_In_Pixels, Output_Title, Center_in_frame, viewpoint, FOV, N_ticks, Ecliptic_Tickstep, Sun_Body_Tickstep, Observatory, Above_Ecliptic, $
-    Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Inst_LSF_wav, Line
+    Sun_Body, Boresight_Pixel, Aperture_Corners, Measure_Linewidths, Inst_Pointing, Inst_Diameter, Seeing_FWHM, Inst_LSF_wav, Line
   COMMON Gravity, GM_Body, GM_Sun, GM_Parent
 
   t = loc[9,*] - loc[8,*]                                                 ; time remaining to track particle
